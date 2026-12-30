@@ -158,6 +158,28 @@ results.table                  # per-multimer rows; results.to_dataframe() needs
   - Programs QCEngine cannot write inputs for (e.g. RDKit, ML potentials) raise an error pointing to `LocalBackend`. Some builders (CFOUR, MRChem, Turbomole) need the program installed where the files are generated.
   - `memory` takes GiB or a string like `"8 GB"`. If unset for QCEngine-built inputs, the memory detected on the machine writing the files is used.
 
+### 4. Switch to a batched model for distant multimers
+
+`cle.predict` evaluates any batched model, such as a machine-learned potential, and returns the same `Results` as a backend. The model is a function from a list of QCElemental molecules to one nonadditive energy each, in hartree. It adds no dependencies.
+
+```python
+near, far = cle.split_by_contact(dimers, 4.0)  # closest contact <= 4 Å is near
+
+backend.submit(near, spec)
+qm = backend.collect()
+ml = cle.predict(far, model, batch_size=64)
+
+hybrid = cle.combine_by_contact(dimers, 4.0, near=qm, far=ml)
+print(hybrid.lattice_energy)
+```
+
+- **Direct or subtracted.** A model that returns the interaction energy itself is passed as is. Wrap a model of total energies as `cle.nonadditive(total_energy)`. It evaluates every subset of the monomers in isolation, at the geometry they have in the multimer, and combines them by inclusion-exclusion (`E(AB) − E(A) − E(B)` for a dimer).
+- **Ghost atoms.** Models never see any. The QM side keeps its counterpoise ghosts.
+- **Several cutoffs.** If `qm` and `ml` cover every multimer, call `combine_by_contact` once per cutoff. It matches energies by multimer `id` and takes the weights from the multimers you pass. A multimer missing from its own side is reported as pending, never filled from the other method.
+- **Order.** Any `N` works. Use one call per order to give each its own cutoff, then join them with `cle.Results(two_body.rows + three_body.rows)`.
+
+`scripts/run_hybrid.py` is a complete example with Psi4 and FF6-DH from QCMLForge.
+
 ## Disordered crystals
 
 `from_cif(path, disorder=...)` controls how partially occupied sites are handled:
@@ -180,6 +202,8 @@ Generate and compute each state separately, then combine them with their `crysta
   ```
 
 - `scripts/run_lattice_energy.py`: an end-to-end lattice energy with `FractalBackend`.
+
+- `scripts/run_hybrid.py`: Psi4 for close dimers and a batched MLIP for the rest. Needs QCMLForge.
 
 ## Testing
 
