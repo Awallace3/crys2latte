@@ -1,7 +1,7 @@
 """Switch methods independently for ammonia dimers and trimers.
 
 Install the local extra, Psi4 and dftd4. Run ``python scripts/run_multi_cutoff.py`` from a checkout.
-The small radii and basis sets illustrate routing, not a converged lattice energy.
+The small radii illustrate routing, not a converged lattice energy. The CBS jobs can be costly.
 """
 
 from pathlib import Path
@@ -12,15 +12,22 @@ import crystalatte as cle
 def main() -> cle.Results | None:
     # 1. Edit the calculation here. Set preview=True to count jobs without a QC program.
     cif = Path(__file__).resolve().parents[1] / "tests/x23/ammonia/ammonia.cif"
-    workdir = Path("ammonia_dlpno_run")
+    workdir = Path("ammonia_cbs_run")
     preview = False
     ncores, memory_gib = 4, 8
     radius_2b, radius_3b = 6.0, 3.5  # Å: every monomer pair must be within the radius
     # Switch to the next method when d >= cutoff, where d is the shortest contact in Å.
-    cutoffs_2b = [3.0, 5.0]  # d < 3.0: DLPNO; 3.0 <= d < 5.0: ωB97M-V; d >= 5.0: HF-D4
-    cutoffs_3b = [2.5]       # d < 2.5: DLPNO; d >= 2.5: ωB97M-V
+    cutoffs_2b = [3.0, 5.0]  # d < 3.0: CBS; 3.0 <= d < 5.0: ωB97M-V; d >= 5.0: HF-D4
+    cutoffs_3b = [2.5]       # d < 2.5: CBS; d >= 2.5: ωB97M-V
 
-    high = cle.ComputeSpec(program="psi4", method="dlpno-ccsd(t)", basis="cc-pvdz", bsse="cp")
+    # MP2/CBS plus [FNO-CCSD(T) - MP2]/aug-cc-pVDZ. Psi4 reads both bases from the method.
+    high = cle.ComputeSpec(
+        program="psi4",
+        method="mp2/aug-cc-pv[tq]z + d:fno-ccsd(t)/aug-cc-pvdz",
+        basis="",
+        bsse="cp",
+        keywords={"r_convergence": 10},
+    )
     medium = cle.ComputeSpec(program="psi4", method="wb97m-v", basis="def2-tzvpd", bsse="cp")
     low = cle.ComputeSpec(program="psi4", method="hf-d4", basis="aug-cc-pvdz", bsse="cp")
     methods_2b = [high, medium, low]

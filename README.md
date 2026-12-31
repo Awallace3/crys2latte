@@ -162,14 +162,14 @@ results.table                  # per-multimer rows; results.to_dataframe() needs
 
 Spend expensive calculations on the closest multimers only. `generate` requires **every** monomer pair to be within `R`. For each generated multimer, the **shortest** intermonomer atom–atom distance `d` selects one method for the entire nonadditive calculation. **Switch to the next method when `d >= cutoff`**, including exact equality.
 
-Run `python -i scripts/run_multi_cutoff.py` from a checkout with `pip install -e '.[local]'` and Psi4 with `dftd4` installed. The [example](scripts/run_multi_cutoff.py) reads the included ammonia CIF and prints the 2B and 3B contributions and their sum. Set `preview = True` in `main()` to inspect the groups without Psi4 or the local extra.
+Run `python -i scripts/run_multi_cutoff.py` from a checkout with `pip install -e '.[local]'` and Psi4 with `dftd4` installed. The [example](scripts/run_multi_cutoff.py) reads the included ammonia CIF and prints the 2B and 3B contributions and their sum. Set `preview = True` in `main()` to inspect the groups without Psi4 or the local extra. The CBS calculations can be expensive even with these short, illustrative radii.
 
-| Order | DLPNO-CCSD(T)/cc-pVDZ | ωB97M-V/def2-TZVPD | HF-D4/aug-cc-pVDZ |
+| Order | FNO-CCSD(T)/CBS | ωB97M-V/def2-TZVPD | HF-D4/aug-cc-pVDZ |
 |---|---|---|---|
 | Dimers (`R=6.0 Å`) | d < 3 Å | 3 Å ≤ d < 5 Å | d ≥ 5 Å |
 | Trimers (`R=3.5 Å`) | d < 2.5 Å | d ≥ 2.5 Å | — |
 
-All three methods use counterpoise. The small basis and short radii reduce runtime; the resulting lattice energy is not converged. Here is the dimer step:
+All three use counterpoise. FNO-CCSD(T)/CBS here means MP2/aug-cc-pV[TQ]Z plus the FNO-CCSD(T) minus MP2 increment in aug-cc-pVDZ. Psi4 reads the basis sets from the composite method string.
 
 ```python
 import crystalatte as cle
@@ -177,12 +177,13 @@ import crystalatte as cle
 crystal = next(cle.from_cif("tests/x23/ammonia/ammonia.cif"))
 dimers = cle.generate(crystal, N=2, R=6.0)
 methods = [
-    cle.ComputeSpec(program="psi4", method="dlpno-ccsd(t)", basis="cc-pvdz"),
+    cle.ComputeSpec(program="psi4", method="mp2/aug-cc-pv[tq]z + d:fno-ccsd(t)/aug-cc-pvdz",
+                    basis="", keywords={"r_convergence": 10}),
     cle.ComputeSpec(program="psi4", method="wb97m-v", basis="def2-tzvpd"),
     cle.ComputeSpec(program="psi4", method="hf-d4", basis="aug-cc-pvdz"),
 ]
 cutoffs = [3.0, 5.0]
-backends = [cle.LocalBackend(f"ammonia_dlpno_run/2b-{i}", ncores=4, ncores_per_task=4, memory_per_task=8)
+backends = [cle.LocalBackend(f"ammonia_cbs_run/2b-{i}", ncores=4, ncores_per_task=4, memory_per_task=8)
             for i in range(len(methods))]
 
 cle.submit_by_contact(dimers, methods, cutoffs, backends)
@@ -191,7 +192,7 @@ print(results.by_order)
 ```
 
 - **Choosing cutoffs.** The switch is only as good as the methods and cutoffs you pick, so take them from benchmarks on similar crystals. `cle.split_by_contact(dimers, cutoffs)` returns the groups, to count the calculations before running any.
-- **Optional FNO-CCSD(T)/CBS.** For a more expensive close range, change `high` to `cle.ComputeSpec(program="psi4", method="mp2/aug-cc-pv[tq]z + d:fno-ccsd(t)/aug-cc-pvdz", basis="", keywords={"r_convergence": 10})` and use a new workdir. This adds the FNO-CCSD(T) minus MP2 increment in aug-cc-pVDZ to MP2/aug-cc-pV[TQ]Z.
+- **Uniform CBS comparison.** In the example, set both cutoff lists to `[]` and both method lists to `[high]`. For timing, use a fresh workdir for each run so neither reuses checkpoints. The same 52 counterpoise tasks now all use CBS instead of 27 CBS, 13 ωB97M-V and 12 HF-D4.
 - **Backends.** One per method, each with its own workdir or dataset name. They can differ, e.g. QM on a QCFractal server and ML on this machine.
 - **Optional ML tail.** With `mace-torch` and MACE-OFF23 weights available, replace `low` in the script with `cle.ComputeSpec(program="mace", method="small", basis="", bsse="nocp", use_defaults=False)` and use a new workdir. Choose a QCEngine program that returns total energies for each fragment subset. Use `nocp` to avoid ghost atoms. A short-range model may miss long-range interactions.
 - **Changing cutoffs.** Resubmit with the new cutoffs before collecting. `LocalBackend` skips finished tasks. If you already have `Results` covering all dimers for each method, use `cle.combine_by_contact(dimers, [high_results, medium_results, low_results], cutoffs)` instead. Missing rows stay pending, even if another method computed that dimer.

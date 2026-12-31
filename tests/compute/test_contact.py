@@ -225,6 +225,8 @@ def test_multi_cutoff_example(tmp_path, monkeypatch):
         model = atomic_input["model"]
         atoms = atomic_input["molecule"]
         assert program == "psi4"
+        if model["method"].startswith("mp2/"):
+            assert atomic_input["keywords"]["r_convergence"] == 10
         calls.append((len(atoms["symbols"]), model["method"], model["basis"]))
         n = sum(atoms["real"])
         return {"success": True, "energy": -1e-6 * n**3, "error": None, "provenance": {}}
@@ -233,10 +235,11 @@ def test_multi_cutoff_example(tmp_path, monkeypatch):
     main = run_path(str(Path(__file__).parents[2] / "scripts/run_multi_cutoff.py"))["main"]
     result = main()
     # Counterpoise keeps all atoms (including ghosts) in each of 3 or 7 subsets.
-    assert calls.count((8, "dlpno-ccsd(t)", "cc-pvdz")) == 2 * 3
+    cbs = "mp2/aug-cc-pv[tq]z + d:fno-ccsd(t)/aug-cc-pvdz"
+    assert calls.count((8, cbs, "")) == 2 * 3
     assert calls.count((8, "wb97m-v", "def2-tzvpd")) == 2 * 3
     assert calls.count((8, "hf-d4", "aug-cc-pvdz")) == 4 * 3
-    assert calls.count((12, "dlpno-ccsd(t)", "cc-pvdz")) == 3 * 7
+    assert calls.count((12, cbs, "")) == 3 * 7
     assert calls.count((12, "wb97m-v", "def2-tzvpd")) == 1 * 7
     assert set(result.by_order) == {2, 3}
     assert result.lattice_energy == pytest.approx(sum(result.by_order.values()))
