@@ -48,8 +48,8 @@ def combine_by_contact(multimers: list[Multimer], results: Sequence[Results], cu
     :param multimers: multimers to sum over
     :param results: results of each method, from closest to farthest
     :param cutoffs: ascending distances in Angstroms, one fewer than ``results``
-    :raises ValueError: if the numbers of methods and cutoffs do not match, or one method holds a
-        multimer twice
+    :raises ValueError: if method counts do not match, a method holds a multimer twice, or a
+        selected row has the wrong body order or reports completion without a finite energy
     """
     Backend._validate(multimers)
     _check_cutoffs(results, cutoffs)
@@ -60,6 +60,10 @@ def combine_by_contact(multimers: list[Multimer], results: Sequence[Results], cu
     for m, level in zip(multimers, _levels(multimers, cutoffs)):
         row = known[level].get(m.id)
         info = manifest_entry(m)
+        if row is not None and row.N != info["N"]:
+            raise ValueError(f"wrong body order for {m.id}: got {row.N}, expected {info['N']}")
+        if row is not None and row.status == "complete" and (row.energy is None or not np.isfinite(row.energy)):
+            raise ValueError(f"complete result for {m.id} needs a finite energy")
         rows.append(
             Row(
                 m.id,

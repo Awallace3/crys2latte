@@ -160,28 +160,33 @@ results.table                  # per-multimer rows; results.to_dataframe() needs
 
 ### 4. Switch methods by distance
 
-Spend expensive calculations on the closest multimers only. Give the methods from closest to farthest, and one fewer cutoff, in Å, on the closest contact between monomers. Each multimer is computed with one method. A contact equal to a cutoff belongs to the closer method.
+Spend expensive calculations on the closest multimers only. `generate` requires **every** monomer pair to be within `R`. Of the multimers that survive, the **shortest** intermonomer atom–atom distance selects one method for the entire nonadditive calculation. A contact equal to a cutoff belongs to the closer method.
+
+Run [scripts/run_hybrid.py](scripts/run_hybrid.py) from a checkout with `pip install -e '.[local]'` and Psi4 installed. It reads the included ammonia CIF, uses separate dimer and trimer cutoffs, and prints both contributions and their sum. Set `preview = True` in `main()` to see group sizes without Psi4 or the local extra. These short radii demonstrate the workflow, not a converged result.
 
 ```python
+import crystalatte as cle
+
+crystal = next(cle.from_cif("tests/x23/ammonia/ammonia.cif"))
+dimers = cle.generate(crystal, N=2, R=6.0)
 methods = [
-    cle.ComputeSpec(program="psi4", method="mp2", basis="aug-cc-pvtz"),
     cle.ComputeSpec(program="psi4", method="mp2", basis="aug-cc-pvdz"),
-    cle.ComputeSpec(program="mace", method="small", basis="", bsse="nocp", use_defaults=False),
+    cle.ComputeSpec(program="psi4", method="mp2", basis="cc-pvdz"),
+    cle.ComputeSpec(program="psi4", method="hf", basis="cc-pvdz"),
 ]
-cutoffs = [3.0, 6.0]
-backends = [cle.LocalBackend(f"run/{name}") for name in ("high", "low", "ml")]
+cutoffs = [3.0, 5.0]
+backends = [cle.LocalBackend(f"run/{name}", ncores=1) for name in ("high", "medium", "low")]
 
 cle.submit_by_contact(dimers, methods, cutoffs, backends)
 results = cle.collect_by_contact(dimers, cutoffs, backends)
+print(results.by_order)
 ```
 
 - **Choosing cutoffs.** The switch is only as good as the methods and cutoffs you pick, so take them from benchmarks on similar crystals. `cle.split_by_contact(dimers, cutoffs)` returns the groups, to count the calculations before running any.
 - **Backends.** One per method, each with its own workdir or dataset name. They can differ, e.g. QM on a QCFractal server and ML on this machine.
-- **ML potentials.** Any QCEngine program works. Use `bsse="nocp"`: these models have no basis set to correct, and some QCEngine harnesses would treat ghost atoms as real ones.
-- **Changing cutoffs.** Finished calculations are reused, and only multimers new to a method are run. `cle.combine_by_contact(dimers, [high, low, ml], cutoffs)` does the same from `Results` you already have.
+- **Optional ML tail.** With `mace-torch` and MACE-OFF23 weights available, replace `low` in the script with `cle.ComputeSpec(program="mace", method="small", basis="", bsse="nocp", use_defaults=False)` and use a new workdir. Choose a QCEngine program that returns total energies for each fragment subset. Use `nocp` to avoid ghost atoms. A short-range model may miss long-range interactions.
+- **Changing cutoffs.** Resubmit with the new cutoffs before collecting. `LocalBackend` skips finished tasks. If you already have `Results` covering all dimers for each method, use `cle.combine_by_contact(dimers, [high_results, medium_results, low_results], cutoffs)` instead. Missing rows stay pending, even if another method computed that dimer.
 - **Higher orders.** Call `submit_by_contact` once per order to give each its own cutoffs, then join them with `cle.Results(two_body.rows + three_body.rows)`.
-
-`scripts/run_hybrid.py` is a complete example.
 
 ## Disordered crystals
 
@@ -206,7 +211,7 @@ Generate and compute each state separately, then combine them with their `crysta
 
 - `scripts/run_lattice_energy.py`: an end-to-end lattice energy with `FractalBackend`.
 
-- `scripts/run_hybrid.py`: three methods switched by closest contact, ending with an ML potential.
+- `scripts/run_hybrid.py`: a local 2B + 3B calculation with different switches for each order.
 
 ## Testing
 

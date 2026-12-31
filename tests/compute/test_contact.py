@@ -1,6 +1,7 @@
 from dataclasses import replace
 from math import inf, nan, nextafter
 from pathlib import Path
+from runpy import run_path
 
 import pytest
 import qcelemental as qcel
@@ -120,6 +121,13 @@ def test_combine_rejects_bad_methods(dimers, near, far):
             cle.combine_by_contact(dimers, [near, far], cutoffs)
 
 
+@pytest.mark.parametrize("change", [{"energy": None}, {"energy": nan}, {"energy": inf}, {"N": 3}])
+def test_combine_rejects_invalid_selected_result(dimers, near, change):
+    bad = replace(near.rows[0], **change)
+    with pytest.raises(ValueError, match=bad.id):
+        cle.combine_by_contact(dimers, [Results([bad, *near.rows[1:]])], [])
+
+
 def test_cocrystal_weights():
     multimers = cle.generate(next(cle.from_cif(str(COCRYSTAL))), N=2, R=4.0, verbose=0)
     groups = cle.split_by_contact(multimers, [2.2, 3.0])
@@ -201,4 +209,31 @@ def test_submit_checks_before_running(dimers, run):
         cle.submit_by_contact(dimers, [HIGH, ML], [4.0], backends)
     with pytest.raises(ValueError, match="need 2 cutoffs"):
         cle.submit_by_contact(dimers, [HIGH, LOW, ML], [4.0], backends)
+    assert not calls
+
+
+def test_hybrid_example(tmp_path, monkeypatch):
+    pytest.importorskip("qcengine")
+    pytest.importorskip("qcmanybody")
+    from crystalatte.compute.backends import local
+
+    # Exercise the shipped main(), including both orders and its restart path.
+    monkeypatch.chdir(tmp_path)
+    calls = []
+
+    def fake(atomic_input, program, task_config):
+        model = atomic_input["model"]
+        calls.append((program, model["method"], model["basis"]))
+        n = sum(atomic_input["molecule"]["real"])
+        return {"success": True, "energy": -1e-6 * n**3, "error": None, "provenance": {}}
+
+    monkeypatch.setattr(local, "_run_task", fake)
+    main = run_path(str(Path(__file__).parents[2] / "scripts/run_hybrid.py"))["main"]
+    result = main()
+    assert set(calls) == {("psi4", "mp2", "aug-cc-pvdz"), ("psi4", "mp2", "cc-pvdz"), ("psi4", "hf", "cc-pvdz")}
+    assert set(result.by_order) == {2, 3}
+    assert result.lattice_energy == pytest.approx(sum(result.by_order.values()))
+    assert len(calls) == sum(2**row.N - 1 for row in result.rows)
+    calls.clear()
+    assert main().rows == result.rows
     assert not calls
