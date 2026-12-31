@@ -42,6 +42,11 @@ def near(dimers):
 
 
 @pytest.fixture(scope="module")
+def mid(dimers):
+    return cle.predict(dimers, lambda ms: [0.002 * (i + 1) for i in range(len(ms))])
+
+
+@pytest.fixture(scope="module")
 def far(dimers):
     return cle.predict(dimers, lj)
 
@@ -109,54 +114,85 @@ def test_nonadditive_subsets_are_isolated_and_frozen(ammonia):
         np.testing.assert_allclose(molecule.geometry * qcel.constants.bohr2angstroms, monomer.cart_coords, atol=1e-7)
 
 
-def test_split_includes_the_boundary(dimers):
-    contact = sorted(m.min_separation for m in dimers)[2]
-    assert max(m.min_separation for m in cle.split_by_contact(dimers, contact)[0]) == contact
-    assert min(m.min_separation for m in cle.split_by_contact(dimers, nextafter(contact, 0))[1]) == contact
-    for bad in (-1.0, nan):
-        with pytest.raises(ValueError, match="cutoff"):
-            cle.split_by_contact(dimers, bad)
+def test_split_includes_each_boundary(dimers):
+    contacts = sorted(m.min_separation for m in dimers)
+    for cutoffs, sizes in (
+        ([contacts[1], contacts[4]], [2, 3, len(dimers) - 5]),
+        ([nextafter(contacts[1], 0), nextafter(contacts[4], inf)], [1, 4, len(dimers) - 5]),
+        ([0.0, inf], [0, len(dimers), 0]),
+        ([contacts[1], contacts[1]], [2, 0, len(dimers) - 2]),
+        ([], [len(dimers)]),
+    ):
+        groups = cle.split_by_contact(dimers, cutoffs)
+        assert [len(g) for g in groups] == sizes
+        assert sorted(m.id for g in groups for m in g) == sorted(m.id for m in dimers)
 
 
-def test_combine_endpoints(dimers, near, far):
-    assert cle.combine_by_contact(dimers, inf, near, Results([])).rows == near.rows
-    assert cle.combine_by_contact(dimers, 0.0, Results([]), far).rows == far.rows
+@pytest.mark.parametrize("cutoffs", [[-1.0], [nan], [4.0, 3.0], [3.0, nan]])
+def test_split_rejects_bad_cutoffs(dimers, cutoffs):
+    with pytest.raises(ValueError, match="ascending"):
+        cle.split_by_contact(dimers, cutoffs)
+
+
+def test_combine_endpoints(dimers, near, mid, far):
+    empty = Results([])
+    assert cle.combine_by_contact(dimers, [near], []).rows == near.rows
+    assert cle.combine_by_contact(dimers, [near, empty, empty], [inf, inf]).rows == near.rows
+    assert cle.combine_by_contact(dimers, [empty, mid, empty], [0.0, inf]).rows == mid.rows
+    assert cle.combine_by_contact(dimers, [empty, empty, far], [0.0, 0.0]).rows == far.rows
 
 
 def test_combine_changes_one_dimer_at_its_contact(dimers, near, far):
     for m, e_near, e_far in zip(dimers, near.rows, far.rows):
         d = m.min_separation
         step = (
-            cle.combine_by_contact(dimers, d, near, far).lattice_energy
-            - cle.combine_by_contact(dimers, nextafter(d, 0), near, far).lattice_energy
+            cle.combine_by_contact(dimers, [near, far], [d]).lattice_energy
+            - cle.combine_by_contact(dimers, [near, far], [nextafter(d, 0)]).lattice_energy
         )
         assert step == pytest.approx(m.multiplicity / 2 * (e_near.energy - e_far.energy) * HK, rel=1e-9)
 
 
+def test_combine_three_methods(dimers, near, mid, far):
+    expected = 0.0
+    for m, *rows in zip(dimers, near.rows, mid.rows, far.rows):
+        level = 0 if m.min_separation <= 3.0 else 1 if m.min_separation <= 5.1 else 2
+        expected += m.multiplicity / 2 * rows[level].energy * HK
+    assert all(cle.split_by_contact(dimers, [3.0, 5.1]))
+    hybrid = cle.combine_by_contact(dimers, [near, mid, far], [3.0, 5.1])
+    assert hybrid.lattice_energy == pytest.approx(expected, rel=1e-12)
+
+
 def test_combine_uses_current_weights_and_ids(dimers, near, far):
     stale = Results([replace(r, weight=99.0, multiplicity=99) for r in reversed(near.rows)])
-    assert cle.combine_by_contact(dimers, 4.0, stale, far).rows == cle.combine_by_contact(dimers, 4.0, near, far).rows
+    current = cle.combine_by_contact(dimers, [near, far], [4.0])
+    assert cle.combine_by_contact(dimers, [stale, far], [4.0]).rows == current.rows
 
 
-def test_combine_never_substitutes_the_other_method(dimers, near, far):
+def test_combine_never_substitutes_another_method(dimers, near, mid, far):
     closest = min(dimers, key=lambda m: m.min_separation).id
     for rows, status in (
         ([r for r in near.rows if r.id != closest], "pending"),
         ([replace(r, energy=None, status="failed") if r.id == closest else r for r in near.rows], "failed"),
     ):
-        hybrid = cle.combine_by_contact(dimers, 4.0, Results(rows), far)
+        hybrid = cle.combine_by_contact(dimers, [Results(rows), mid, far], [4.0, 5.1])
         assert hybrid.missing[2][status] == [closest]
         with pytest.raises(IncompleteResultsError):
             hybrid.lattice_energy
+
+
+def test_combine_rejects_bad_methods(dimers, near, far):
     with pytest.raises(ValueError, match="more than once"):
-        cle.combine_by_contact(dimers, 4.0, Results(near.rows * 2), far)
+        cle.combine_by_contact(dimers, [near, Results(far.rows * 2)], [4.0])
+    for cutoffs in ([], [3.0, 4.0]):
+        with pytest.raises(ValueError, match="2 methods need 1 cutoffs"):
+            cle.combine_by_contact(dimers, [near, far], cutoffs)
 
 
 def test_cocrystal_weights():
     multimers = cle.generate(next(cle.from_cif(str(COCRYSTAL))), N=2, R=4.0, verbose=0)
-    near_set, far_set = cle.split_by_contact(multimers, 2.5)
-    assert near_set and far_set
-    hybrid = cle.combine_by_contact(multimers, 2.5, cle.predict(near_set, lj), cle.predict(far_set, lj))
+    groups = cle.split_by_contact(multimers, [2.2, 3.0])
+    assert all(groups)
+    hybrid = cle.combine_by_contact(multimers, [cle.predict(g, lj) for g in groups], [2.2, 3.0])
     assert hybrid.lattice_energy == pytest.approx(cle.predict(multimers, lj).lattice_energy, rel=1e-12)
 
 
@@ -177,10 +213,10 @@ def test_counterpoise_qm_near_ghost_free_model_far(tmp_path, dimers, monkeypatch
         return lj(molecules)
 
     monkeypatch.setattr(local, "_run_task", fake_qm)
-    near_set, far_set = cle.split_by_contact(dimers, 4.0)
+    near_set, far_set = cle.split_by_contact(dimers, [4.0])
     backend = cle.LocalBackend(tmp_path, ncores=1, memory_per_task=1)
     backend.submit(near_set, cle.ComputeSpec(program="psi4", method="hf", basis="sto-3g", bsse="cp"))
     assert sum(ghosts) == 2 * len(near_set) and len(ghosts) == 3 * len(near_set)
-    hybrid = cle.combine_by_contact(dimers, 4.0, backend.collect(), cle.predict(far_set, model))
+    hybrid = cle.combine_by_contact(dimers, [backend.collect(), cle.predict(far_set, model)], [4.0])
     expected = sum(m.weight for m in near_set) * HK + cle.predict(far_set, lj).lattice_energy
     assert hybrid.lattice_energy == pytest.approx(expected, rel=1e-9)

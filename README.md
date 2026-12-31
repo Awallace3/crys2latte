@@ -158,25 +158,28 @@ results.table                  # per-multimer rows; results.to_dataframe() needs
   - Programs QCEngine cannot write inputs for (e.g. RDKit, ML potentials) raise an error pointing to `LocalBackend`. Some builders (CFOUR, MRChem, Turbomole) need the program installed where the files are generated.
   - `memory` takes GiB or a string like `"8 GB"`. If unset for QCEngine-built inputs, the memory detected on the machine writing the files is used.
 
-### 4. Switch to a batched model for distant multimers
+### 4. Switch methods by distance
 
-`cle.predict` evaluates any batched model, such as a machine-learned potential, and returns the same `Results` as a backend. The model is a function from a list of QCElemental molecules to one nonadditive energy each, in hartree. It adds no dependencies.
+Use an expensive method for the closest multimers and cheaper ones farther out. Give the methods from closest to farthest and one fewer cutoff, ascending, on the closest contact between monomers. A contact equal to a cutoff belongs to the closer method.
 
 ```python
-near, far = cle.split_by_contact(dimers, 4.0)  # closest contact <= 4 Å is near
+cutoffs = [3.0, 6.0]
+close, middle, far = cle.split_by_contact(dimers, cutoffs)
 
-backend.submit(near, spec)
-qm = backend.collect()
+high.submit(close, high_spec)   # any backend, each with its own workdir or name
+low.submit(middle, low_spec)
 ml = cle.predict(far, model, batch_size=64)
 
-hybrid = cle.combine_by_contact(dimers, 4.0, near=qm, far=ml)
+hybrid = cle.combine_by_contact(dimers, [high.collect(), low.collect(), ml], cutoffs)
 print(hybrid.lattice_energy)
 ```
 
+`cle.predict` evaluates any batched model, such as a machine-learned potential, and returns the same `Results` as a backend. The model is a function from a list of QCElemental molecules to one nonadditive energy each, in hartree. It adds no dependencies. A group can be empty; skip its calculation and pass `cle.Results([])`.
+
 - **Direct or subtracted.** A model that returns the interaction energy itself is passed as is. Wrap a model of total energies as `cle.nonadditive(total_energy)`. It evaluates every subset of the monomers in isolation, at the geometry they have in the multimer, and combines them by inclusion-exclusion (`E(AB) − E(A) − E(B)` for a dimer).
-- **Ghost atoms.** Models never see any. The QM side keeps its counterpoise ghosts.
-- **Several cutoffs.** If `qm` and `ml` cover every multimer, call `combine_by_contact` once per cutoff. It matches energies by multimer `id` and takes the weights from the multimers you pass. A multimer missing from its own side is reported as pending, never filled from the other method.
-- **Order.** Any `N` works. Use one call per order to give each its own cutoff, then join them with `cle.Results(two_body.rows + three_body.rows)`.
+- **Ghost atoms.** Models never see any. QM backends keep their counterpoise ghosts.
+- **Scanning cutoffs.** If every method covers every multimer, call `combine_by_contact` once per choice of cutoffs. It matches energies by multimer `id` and takes the weights from the multimers you pass. A multimer missing from its own method is reported as pending, never filled from another.
+- **Order.** Any `N` works. Use one call per order to give each its own cutoffs, then join them with `cle.Results(two_body.rows + three_body.rows)`.
 
 `scripts/run_hybrid.py` is a complete example with Psi4 and FF6-DH from QCMLForge.
 

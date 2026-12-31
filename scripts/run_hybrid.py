@@ -1,7 +1,7 @@
 """Two-body lattice energy with Psi4 for close dimers and a batched MLIP for the rest
 
 The adapters below wrap FF6-DH from QCMLForge, which is not a CrystaLattE dependency: they need a
-build with ``apnet_pt.ff6_dh``. Any other model works the same way, as a function from a list of
+version with ``apnet_pt.ff6_dh``. Any other model works the same way, as a function from a list of
 molecules to a list of energies in hartree. Run from the repository root, e.g.::
 
     python scripts/run_hybrid.py tests/x23/ammonia/ammonia.cif -R 10 --cutoff 4 --protocol direct
@@ -64,7 +64,7 @@ def main() -> None:
     model = direct(net) if args.protocol == "direct" else cle.nonadditive(total(net))
 
     dimers = cle.generate(next(cle.from_cif(args.cif)), N=2, R=args.R)
-    near, far = cle.split_by_contact(dimers, args.cutoff)
+    near, far = cle.split_by_contact(dimers, [args.cutoff])
 
     qm = cle.Results([])
     if near:
@@ -76,7 +76,7 @@ def main() -> None:
         with torch.no_grad():
             ml = cle.predict(far, model)
 
-    results = cle.combine_by_contact(dimers, args.cutoff, near=qm, far=ml)
+    results = cle.combine_by_contact(dimers, [qm, ml], [args.cutoff])
     print(f"{len(near)} dimers with Psi4, {len(far)} with FF6-DH")
     print(f"two-body lattice energy: {results.lattice_energy:.4f} kJ/mol")
 

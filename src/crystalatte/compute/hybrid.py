@@ -1,4 +1,4 @@
-"""Batched interaction models, and switching between two methods by closest contact."""
+"""Batched interaction models, and switching between methods by closest contact."""
 
 from collections.abc import Callable, Sequence
 from itertools import combinations
@@ -77,44 +77,51 @@ def nonadditive(total_energy: BatchModel) -> BatchModel:
     return model
 
 
-def _is_near(multimer: Multimer, cutoff: float) -> bool:
-    if not cutoff >= 0:  # also catches nan
-        raise ValueError(f"cutoff must be >= 0 Angstroms; got {cutoff}")
-    return multimer.min_separation <= cutoff
+def _levels(multimers: list[Multimer], cutoffs: Sequence[float]) -> list[int]:
+    """Index of the method for each multimer, 0 being the closest"""
+    bounds = np.asarray(cutoffs, dtype=float)
+    if bounds.ndim != 1 or not (bounds >= 0).all() or (bounds[1:] < bounds[:-1]).any():
+        raise ValueError(f"cutoffs must be a list of ascending distances >= 0 Angstroms; got {cutoffs}")
+    # side="left" puts a contact equal to a cutoff in the closer level
+    return np.searchsorted(bounds, [m.min_separation for m in multimers], side="left").tolist()
 
 
-def split_by_contact(multimers: list[Multimer], cutoff: float) -> tuple[list[Multimer], list[Multimer]]:
-    """Split multimers into ``(near, far)`` by the closest contact between any two monomers
+def split_by_contact(multimers: list[Multimer], cutoffs: Sequence[float]) -> list[list[Multimer]]:
+    """Split multimers into one group per method by the closest contact between any two monomers
 
-    :param cutoff: largest ``min_separation`` in Angstroms that counts as near, inclusive
+    :param multimers: multimers to split
+    :param cutoffs: ascending distances in Angstroms, one fewer than there are methods. Each is the
+        largest ``min_separation`` of its group, inclusive; the last group has no upper limit
+    :returns: one group per method from closest to farthest, any of which may be empty
     """
-    near = [m for m in multimers if _is_near(m, cutoff)]
-    far = [m for m in multimers if not _is_near(m, cutoff)]
-    return near, far
+    groups: list[list[Multimer]] = [[] for _ in range(len(cutoffs) + 1)]
+    for m, level in zip(multimers, _levels(multimers, cutoffs)):
+        groups[level].append(m)
+    return groups
 
 
-def combine_by_contact(multimers: list[Multimer], cutoff: float, near: Results, far: Results) -> Results:
-    """Take each multimer's energy from ``near`` or ``far``, split as in :func:`split_by_contact`
+def combine_by_contact(multimers: list[Multimer], methods: Sequence[Results], cutoffs: Sequence[float]) -> Results:
+    """Take each multimer's energy from one of several methods, split as in :func:`split_by_contact`
 
-    Energies are matched by multimer id and may cover more multimers than needed, so one pair of
-    results serves every cutoff. Weights come from ``multimers``, never from the stored rows. A
-    multimer missing from its own side is ``pending``, even if the other side has it.
+    Energies are matched by multimer id and may cover more multimers than needed, so one set of
+    results serves every choice of cutoffs. Weights come from ``multimers``, never from the stored
+    rows. A multimer missing from its own method is ``pending``, even if another method has it.
 
     :param multimers: multimers to sum over
-    :param cutoff: largest ``min_separation`` in Angstroms taken from ``near``, inclusive
-    :param near: results for the close multimers, e.g. from :meth:`Backend.collect`
-    :param far: results for the rest, e.g. from :func:`predict`
-    :raises ValueError: if ``near`` or ``far`` holds a multimer twice
+    :param methods: results of each method, from closest to farthest, e.g. from
+        :meth:`Backend.collect` or :func:`predict`
+    :param cutoffs: ascending distances in Angstroms, one fewer than ``methods``
+    :raises ValueError: if the numbers of methods and cutoffs do not match, or one method holds a
+        multimer twice
     """
     Backend._validate(multimers)
-    sides = []
-    for results in (near, far):
-        known = {row.id: row for row in results.rows}
-        if len(known) != len(results.rows):
-            raise ValueError("results hold the same multimer more than once")
-        sides.append(known)
+    if len(methods) != len(cutoffs) + 1:
+        raise ValueError(f"{len(methods)} methods need {len(methods) - 1} cutoffs; got {len(cutoffs)}")
+    known = [{row.id: row for row in results.rows} for results in methods]
+    if any(len(rows) != len(results.rows) for rows, results in zip(known, methods)):
+        raise ValueError("a method holds the same multimer more than once")
     rows = []
-    for m in multimers:
-        row = sides[0 if _is_near(m, cutoff) else 1].get(m.id)
+    for m, level in zip(multimers, _levels(multimers, cutoffs)):
+        row = known[level].get(m.id)
         rows.append(_row(m, None, "pending") if row is None else _row(m, row.energy, row.status, row.error))
     return Results(rows)
