@@ -160,28 +160,28 @@ results.table                  # per-multimer rows; results.to_dataframe() needs
 
 ### 4. Switch methods by distance
 
-Use an expensive method for the closest multimers and cheaper ones farther out. Give the methods from closest to farthest and one fewer cutoff, ascending, on the closest contact between monomers. A contact equal to a cutoff belongs to the closer method.
+Spend expensive calculations on the closest multimers only. Give the methods from closest to farthest, and one fewer cutoff, in Å, on the closest contact between monomers. Each multimer is computed with one method. A contact equal to a cutoff belongs to the closer method.
 
 ```python
+methods = [
+    cle.ComputeSpec(program="psi4", method="mp2", basis="aug-cc-pvtz"),
+    cle.ComputeSpec(program="psi4", method="mp2", basis="aug-cc-pvdz"),
+    cle.ComputeSpec(program="mace", method="small", basis="", bsse="nocp", use_defaults=False),
+]
 cutoffs = [3.0, 6.0]
-close, middle, far = cle.split_by_contact(dimers, cutoffs)
+backends = [cle.LocalBackend(f"run/{name}") for name in ("high", "low", "ml")]
 
-high.submit(close, high_spec)   # any backend, each with its own workdir or name
-low.submit(middle, low_spec)
-ml = cle.predict(far, model, batch_size=64)
-
-hybrid = cle.combine_by_contact(dimers, [high.collect(), low.collect(), ml], cutoffs)
-print(hybrid.lattice_energy)
+cle.submit_by_contact(dimers, methods, cutoffs, backends)
+results = cle.collect_by_contact(dimers, cutoffs, backends)
 ```
 
-`cle.predict` evaluates any batched model, such as a machine-learned potential, and returns the same `Results` as a backend. The model is a function from a list of QCElemental molecules to one nonadditive energy each, in hartree. It adds no dependencies. A group can be empty; skip its calculation and pass `cle.Results([])`.
+- **Choosing cutoffs.** The switch is only as good as the methods and cutoffs you pick, so take them from benchmarks on similar crystals. `cle.split_by_contact(dimers, cutoffs)` returns the groups, to count the calculations before running any.
+- **Backends.** One per method, each with its own workdir or dataset name. They can differ, e.g. QM on a QCFractal server and ML on this machine.
+- **ML potentials.** Any QCEngine program works. Use `bsse="nocp"`: these models have no basis set to correct, and some QCEngine harnesses would treat ghost atoms as real ones.
+- **Changing cutoffs.** Finished calculations are reused, and only multimers new to a method are run. `cle.combine_by_contact(dimers, [high, low, ml], cutoffs)` does the same from `Results` you already have.
+- **Higher orders.** Call `submit_by_contact` once per order to give each its own cutoffs, then join them with `cle.Results(two_body.rows + three_body.rows)`.
 
-- **Direct or subtracted.** A model that returns the interaction energy itself is passed as is. Wrap a model of total energies as `cle.nonadditive(total_energy)`. It evaluates every subset of the monomers in isolation, at the geometry they have in the multimer, and combines them by inclusion-exclusion (`E(AB) − E(A) − E(B)` for a dimer).
-- **Ghost atoms.** Models never see any. QM backends keep their counterpoise ghosts.
-- **Scanning cutoffs.** If every method covers every multimer, call `combine_by_contact` once per choice of cutoffs. It matches energies by multimer `id` and takes the weights from the multimers you pass. A multimer missing from its own method is reported as pending, never filled from another.
-- **Order.** Any `N` works. Use one call per order to give each its own cutoffs, then join them with `cle.Results(two_body.rows + three_body.rows)`.
-
-`scripts/run_hybrid.py` is a complete example with Psi4 and FF6-DH from QCMLForge.
+`scripts/run_hybrid.py` is a complete example.
 
 ## Disordered crystals
 
@@ -206,7 +206,7 @@ Generate and compute each state separately, then combine them with their `crysta
 
 - `scripts/run_lattice_energy.py`: an end-to-end lattice energy with `FractalBackend`.
 
-- `scripts/run_hybrid.py`: Psi4 for close dimers and a batched MLIP for the rest. Needs QCMLForge.
+- `scripts/run_hybrid.py`: three methods switched by closest contact, ending with an ML potential.
 
 ## Testing
 
