@@ -16,8 +16,9 @@ def main() -> cle.Results | None:
     preview = False
     ncores, memory_gib = 4, 8
     radius_2b, radius_3b = 6.0, 3.5  # Å: every monomer pair must be within the radius
-    cutoffs_2b = [3.0, 5.0]  # Å: route by the shortest contact; ties go to the closer method
-    cutoffs_3b = [2.5]
+    # Switch to the next method when d >= cutoff, where d is the shortest contact in Å.
+    cutoffs_2b = [3.0, 5.0]  # d < 3.0: CBS; 3.0 <= d < 5.0: ωB97M-V; d >= 5.0: HF-D4
+    cutoffs_3b = [2.5]       # d < 2.5: CBS; d >= 2.5: ωB97M-V
 
     # MP2/CBS plus [FNO-CCSD(T) - MP2]/aug-cc-pVDZ. Psi4 reads both bases from the method.
     high = cle.ComputeSpec(

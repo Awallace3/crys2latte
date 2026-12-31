@@ -160,14 +160,14 @@ results.table                  # per-multimer rows; results.to_dataframe() needs
 
 ### 4. Switch methods by distance
 
-Spend expensive calculations on the closest multimers only. `generate` requires **every** monomer pair to be within `R`. Of the multimers that survive, the **shortest** intermonomer atom–atom distance selects one method for the entire nonadditive calculation. A contact equal to a cutoff belongs to the closer method.
+Spend expensive calculations on the closest multimers only. `generate` requires **every** monomer pair to be within `R`. For each generated multimer, the **shortest** intermonomer atom–atom distance `d` selects one method for the entire nonadditive calculation. **Switch to the next method when `d >= cutoff`**, including exact equality.
 
 Run `python -i scripts/run_multi_cutoff.py` from a checkout with `pip install -e '.[local]'` and Psi4 with `dftd4` installed. The [example](scripts/run_multi_cutoff.py) reads the included ammonia CIF and prints the 2B and 3B contributions and their sum. Set `preview = True` in `main()` to inspect the groups without Psi4 or the local extra. The CBS calculations can be expensive even with these short, illustrative radii.
 
 | Order | FNO-CCSD(T)/CBS | ωB97M-V/def2-TZVPD | HF-D4/aug-cc-pVDZ |
 |---|---|---|---|
-| Dimers (`R=6.0 Å`) | ≤ 3 Å | > 3 to 5 Å | > 5 Å |
-| Trimers (`R=3.5 Å`) | ≤ 2.5 Å | > 2.5 Å | — |
+| Dimers (`R=6.0 Å`) | d < 3 Å | 3 Å ≤ d < 5 Å | d ≥ 5 Å |
+| Trimers (`R=3.5 Å`) | d < 2.5 Å | d ≥ 2.5 Å | — |
 
 All three use counterpoise. FNO-CCSD(T)/CBS here means MP2/aug-cc-pV[TQ]Z plus the FNO-CCSD(T) minus MP2 increment in aug-cc-pVDZ. Psi4 reads the basis sets from the composite method string.
 

@@ -47,13 +47,13 @@ def far(dimers):
     return results(dimers, lambda i: 1e-5 / (i + 1))
 
 
-def test_split_includes_each_boundary(dimers):
+def test_split_switches_at_equality(dimers):
     contacts = sorted(m.min_separation for m in dimers)
     for cutoffs, sizes in (
-        ([contacts[1], contacts[4]], [2, 3, len(dimers) - 5]),
+        ([contacts[1], contacts[4]], [1, 3, len(dimers) - 4]),
         ([nextafter(contacts[1], 0), nextafter(contacts[4], inf)], [1, 4, len(dimers) - 5]),
         ([0.0, inf], [0, len(dimers), 0]),
-        ([contacts[1], contacts[1]], [2, 0, len(dimers) - 2]),
+        ([contacts[1], contacts[1]], [1, 0, len(dimers) - 1]),
         ([], [len(dimers)]),
     ):
         groups = cle.split_by_contact(dimers, cutoffs)
@@ -79,8 +79,8 @@ def test_combine_changes_one_dimer_at_its_contact(dimers, near, far):
     for m, e_near, e_far in zip(dimers, near.rows, far.rows):
         d = m.min_separation
         step = (
-            cle.combine_by_contact(dimers, [near, far], [d]).lattice_energy
-            - cle.combine_by_contact(dimers, [near, far], [nextafter(d, 0)]).lattice_energy
+            cle.combine_by_contact(dimers, [near, far], [nextafter(d, inf)]).lattice_energy
+            - cle.combine_by_contact(dimers, [near, far], [d]).lattice_energy
         )
         assert step == pytest.approx(m.multiplicity / 2 * (e_near.energy - e_far.energy) * HK, rel=1e-9)
 
@@ -88,7 +88,7 @@ def test_combine_changes_one_dimer_at_its_contact(dimers, near, far):
 def test_combine_three_methods(dimers, near, mid, far):
     expected = 0.0
     for m, *rows in zip(dimers, near.rows, mid.rows, far.rows):
-        level = 0 if m.min_separation <= 3.0 else 1 if m.min_separation <= 5.1 else 2
+        level = 0 if m.min_separation < 3.0 else 1 if m.min_separation < 5.1 else 2
         expected += m.multiplicity / 2 * rows[level].energy * HK
     assert all(cle.split_by_contact(dimers, [3.0, 5.1]))
     combined = cle.combine_by_contact(dimers, [near, mid, far], [3.0, 5.1])
@@ -160,7 +160,7 @@ def run(monkeypatch, tmp_path):
 def test_submit_runs_each_multimer_at_one_level(ammonia, run, N):
     multimers = cle.generate(ammonia, N=N, R=6.0 if N == 2 else 4.0, verbose=0)
     contacts = sorted(m.min_separation for m in multimers)
-    cutoffs = [contacts[0], contacts[len(contacts) // 2]]
+    cutoffs = [contacts[1], contacts[-1]]
     sizes = [len(g) for g in cle.split_by_contact(multimers, cutoffs)]
     assert all(sizes) or N == 3
     backends, calls = run
@@ -176,7 +176,7 @@ def test_submit_runs_each_multimer_at_one_level(ammonia, run, N):
 
     expected = 0.0
     for m in multimers:
-        level = sum(m.min_separation > c for c in cutoffs)
+        level = sum(m.min_separation >= c for c in cutoffs)
         # E = -k n^2 for n atoms: pairs leave -2 k n_a n_b, and there is no three-body term
         expected += m.multiplicity / N * (-2 * (level + 1) * 4 * 4 if N == 2 else 0.0) * HK
     collected = cle.collect_by_contact(multimers, cutoffs, backends)

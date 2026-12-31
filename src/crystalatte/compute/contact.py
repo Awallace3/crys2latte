@@ -15,8 +15,8 @@ def _levels(multimers: list[Multimer], cutoffs: Sequence[float]) -> list[int]:
     bounds = np.asarray(cutoffs, dtype=float)
     if bounds.ndim != 1 or not (bounds >= 0).all() or (bounds[1:] < bounds[:-1]).any():
         raise ValueError(f"cutoffs must be a list of ascending distances >= 0 Angstroms; got {cutoffs}")
-    # side="left" puts a contact equal to a cutoff in the closer level
-    return np.searchsorted(bounds, [m.min_separation for m in multimers], side="left").tolist()
+    # Count every boundary with min_separation >= cutoff, including exact ties.
+    return np.searchsorted(bounds, [m.min_separation for m in multimers], side="right").tolist()
 
 
 def _check_cutoffs(methods: Sequence, cutoffs: Sequence[float]) -> None:
@@ -28,8 +28,9 @@ def split_by_contact(multimers: list[Multimer], cutoffs: Sequence[float]) -> lis
     """Split multimers into one group per method by the closest contact between any two monomers
 
     :param multimers: multimers to split
-    :param cutoffs: ascending distances in Angstroms, one fewer than there are methods. Each is the
-        largest ``min_separation`` of its group, inclusive; the last group has no upper limit
+    :param cutoffs: ascending distances in Angstroms, one fewer than there are methods.
+        Switch to the next method when ``min_separation >= cutoff``. For cutoffs ``[a, b]``
+        the groups are ``d < a``, ``a <= d < b`` and ``d >= b``.
     :returns: one group per method from closest to farthest, any of which may be empty
     """
     groups: list[list[Multimer]] = [[] for _ in range(len(cutoffs) + 1)]
