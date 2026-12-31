@@ -162,7 +162,14 @@ results.table                  # per-multimer rows; results.to_dataframe() needs
 
 Spend expensive calculations on the closest multimers only. `generate` requires **every** monomer pair to be within `R`. Of the multimers that survive, the **shortest** intermonomer atom–atom distance selects one method for the entire nonadditive calculation. A contact equal to a cutoff belongs to the closer method.
 
-Run [scripts/run_hybrid.py](scripts/run_hybrid.py) from a checkout with `pip install -e '.[local]'` and Psi4 installed. It reads the included ammonia CIF, uses separate dimer and trimer cutoffs, and prints both contributions and their sum. Set `preview = True` in `main()` to see group sizes without Psi4 or the local extra. These short radii demonstrate the workflow, not a converged result.
+Run `python -i scripts/run_multi_cutoff.py` from a checkout with `pip install -e '.[local]'` and Psi4 with `dftd4` installed. The [example](scripts/run_multi_cutoff.py) reads the included ammonia CIF and prints the 2B and 3B contributions and their sum. Set `preview = True` in `main()` to inspect the groups without Psi4 or the local extra. The CBS calculations can be expensive even with these short, illustrative radii.
+
+| Order | FNO-CCSD(T)/CBS | ωB97M-V/def2-TZVPD | HF-D4/aug-cc-pVDZ |
+|---|---|---|---|
+| Dimers (`R=6.0 Å`) | ≤ 3 Å | > 3 to 5 Å | > 5 Å |
+| Trimers (`R=3.5 Å`) | ≤ 2.5 Å | > 2.5 Å | — |
+
+All three use counterpoise. FNO-CCSD(T)/CBS here means MP2/aug-cc-pV[TQ]Z plus the FNO-CCSD(T) minus MP2 increment in aug-cc-pVDZ. Psi4 reads the basis sets from the composite method string.
 
 ```python
 import crystalatte as cle
@@ -170,12 +177,14 @@ import crystalatte as cle
 crystal = next(cle.from_cif("tests/x23/ammonia/ammonia.cif"))
 dimers = cle.generate(crystal, N=2, R=6.0)
 methods = [
-    cle.ComputeSpec(program="psi4", method="mp2", basis="aug-cc-pvdz"),
-    cle.ComputeSpec(program="psi4", method="mp2", basis="cc-pvdz"),
-    cle.ComputeSpec(program="psi4", method="hf", basis="cc-pvdz"),
+    cle.ComputeSpec(program="psi4", method="mp2/aug-cc-pv[tq]z + d:fno-ccsd(t)/aug-cc-pvdz",
+                    basis="", keywords={"r_convergence": 10}),
+    cle.ComputeSpec(program="psi4", method="wb97m-v", basis="def2-tzvpd"),
+    cle.ComputeSpec(program="psi4", method="hf-d4", basis="aug-cc-pvdz"),
 ]
 cutoffs = [3.0, 5.0]
-backends = [cle.LocalBackend(f"run/{name}", ncores=1) for name in ("high", "medium", "low")]
+backends = [cle.LocalBackend(f"ammonia_cbs_run/2b-{i}", ncores=4, ncores_per_task=4, memory_per_task=8)
+            for i in range(len(methods))]
 
 cle.submit_by_contact(dimers, methods, cutoffs, backends)
 results = cle.collect_by_contact(dimers, cutoffs, backends)
@@ -211,7 +220,7 @@ Generate and compute each state separately, then combine them with their `crysta
 
 - `scripts/run_lattice_energy.py`: an end-to-end lattice energy with `FractalBackend`.
 
-- `scripts/run_hybrid.py`: a local 2B + 3B calculation with different switches for each order.
+- `scripts/run_multi_cutoff.py`: a local 2B + 3B calculation with different switches for each order.
 
 ## Testing
 

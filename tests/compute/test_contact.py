@@ -91,8 +91,8 @@ def test_combine_three_methods(dimers, near, mid, far):
         level = 0 if m.min_separation <= 3.0 else 1 if m.min_separation <= 5.1 else 2
         expected += m.multiplicity / 2 * rows[level].energy * HK
     assert all(cle.split_by_contact(dimers, [3.0, 5.1]))
-    hybrid = cle.combine_by_contact(dimers, [near, mid, far], [3.0, 5.1])
-    assert hybrid.lattice_energy == pytest.approx(expected, rel=1e-12)
+    combined = cle.combine_by_contact(dimers, [near, mid, far], [3.0, 5.1])
+    assert combined.lattice_energy == pytest.approx(expected, rel=1e-12)
 
 
 def test_combine_uses_current_weights_and_ids(dimers, near, far):
@@ -107,10 +107,10 @@ def test_combine_never_substitutes_another_method(dimers, near, mid, far):
         ([r for r in near.rows if r.id != closest], "pending"),
         ([replace(r, energy=None, status="failed") if r.id == closest else r for r in near.rows], "failed"),
     ):
-        hybrid = cle.combine_by_contact(dimers, [Results(rows), mid, far], [4.0, 5.1])
-        assert hybrid.missing[2][status] == [closest]
+        combined = cle.combine_by_contact(dimers, [Results(rows), mid, far], [4.0, 5.1])
+        assert combined.missing[2][status] == [closest]
         with pytest.raises(IncompleteResultsError):
-            hybrid.lattice_energy
+            combined.lattice_energy
 
 
 def test_combine_rejects_bad_methods(dimers, near, far):
@@ -132,8 +132,8 @@ def test_cocrystal_weights():
     multimers = cle.generate(next(cle.from_cif(str(COCRYSTAL))), N=2, R=4.0, verbose=0)
     groups = cle.split_by_contact(multimers, [2.2, 3.0])
     assert all(groups)
-    hybrid = cle.combine_by_contact(multimers, [results(g, lambda i: -0.001) for g in groups], [2.2, 3.0])
-    assert hybrid.lattice_energy == pytest.approx(-0.001 * sum(m.weight for m in multimers) * HK, rel=1e-12)
+    combined = cle.combine_by_contact(multimers, [results(g, lambda i: -0.001) for g in groups], [2.2, 3.0])
+    assert combined.lattice_energy == pytest.approx(-0.001 * sum(m.weight for m in multimers) * HK, rel=1e-12)
 
 
 @pytest.fixture
@@ -212,7 +212,7 @@ def test_submit_checks_before_running(dimers, run):
     assert not calls
 
 
-def test_hybrid_example(tmp_path, monkeypatch):
+def test_multi_cutoff_example(tmp_path, monkeypatch):
     pytest.importorskip("qcengine")
     pytest.importorskip("qcmanybody")
     from crystalatte.compute.backends import local
@@ -223,14 +223,24 @@ def test_hybrid_example(tmp_path, monkeypatch):
 
     def fake(atomic_input, program, task_config):
         model = atomic_input["model"]
-        calls.append((program, model["method"], model["basis"]))
-        n = sum(atomic_input["molecule"]["real"])
+        atoms = atomic_input["molecule"]
+        assert program == "psi4"
+        if model["method"].startswith("mp2/"):
+            assert atomic_input["keywords"]["r_convergence"] == 10
+        calls.append((len(atoms["symbols"]), model["method"], model["basis"]))
+        n = sum(atoms["real"])
         return {"success": True, "energy": -1e-6 * n**3, "error": None, "provenance": {}}
 
     monkeypatch.setattr(local, "_run_task", fake)
-    main = run_path(str(Path(__file__).parents[2] / "scripts/run_hybrid.py"))["main"]
+    main = run_path(str(Path(__file__).parents[2] / "scripts/run_multi_cutoff.py"))["main"]
     result = main()
-    assert set(calls) == {("psi4", "mp2", "aug-cc-pvdz"), ("psi4", "mp2", "cc-pvdz"), ("psi4", "hf", "cc-pvdz")}
+    # Counterpoise keeps all atoms (including ghosts) in each of 3 or 7 subsets.
+    cbs = "mp2/aug-cc-pv[tq]z + d:fno-ccsd(t)/aug-cc-pvdz"
+    assert calls.count((8, cbs, "")) == 2 * 3
+    assert calls.count((8, "wb97m-v", "def2-tzvpd")) == 2 * 3
+    assert calls.count((8, "hf-d4", "aug-cc-pvdz")) == 4 * 3
+    assert calls.count((12, cbs, "")) == 3 * 7
+    assert calls.count((12, "wb97m-v", "def2-tzvpd")) == 1 * 7
     assert set(result.by_order) == {2, 3}
     assert result.lattice_energy == pytest.approx(sum(result.by_order.values()))
     assert len(calls) == sum(2**row.N - 1 for row in result.rows)

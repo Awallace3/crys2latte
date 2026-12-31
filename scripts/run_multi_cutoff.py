@@ -1,7 +1,7 @@
 """Switch methods independently for ammonia dimers and trimers.
 
-From a checkout with the local extra and Psi4 installed, run ``python scripts/run_hybrid.py``.
-The small radii and inexpensive methods illustrate routing, not a converged lattice energy.
+Install the local extra, Psi4 and dftd4. Run ``python scripts/run_multi_cutoff.py`` from a checkout.
+The small radii illustrate routing, not a converged lattice energy. The CBS jobs can be costly.
 """
 
 from pathlib import Path
@@ -12,18 +12,25 @@ import crystalatte as cle
 def main() -> cle.Results | None:
     # 1. Edit the calculation here. Set preview=True to count jobs without a QC program.
     cif = Path(__file__).resolve().parents[1] / "tests/x23/ammonia/ammonia.cif"
-    workdir = Path("ammonia_run")
+    workdir = Path("ammonia_cbs_run")
     preview = False
-    ncores, memory_gib = 1, 2
+    ncores, memory_gib = 4, 8
     radius_2b, radius_3b = 6.0, 3.5  # Å: every monomer pair must be within the radius
     cutoffs_2b = [3.0, 5.0]  # Å: route by the shortest contact; ties go to the closer method
     cutoffs_3b = [2.5]
 
-    high = cle.ComputeSpec(program="psi4", method="mp2", basis="aug-cc-pvdz", bsse="cp")
-    medium = cle.ComputeSpec(program="psi4", method="mp2", basis="cc-pvdz", bsse="cp")
-    low = cle.ComputeSpec(program="psi4", method="hf", basis="cc-pvdz", bsse="cp")
+    # MP2/CBS plus [FNO-CCSD(T) - MP2]/aug-cc-pVDZ. Psi4 reads both bases from the method.
+    high = cle.ComputeSpec(
+        program="psi4",
+        method="mp2/aug-cc-pv[tq]z + d:fno-ccsd(t)/aug-cc-pvdz",
+        basis="",
+        bsse="cp",
+        keywords={"r_convergence": 10},
+    )
+    medium = cle.ComputeSpec(program="psi4", method="wb97m-v", basis="def2-tzvpd", bsse="cp")
+    low = cle.ComputeSpec(program="psi4", method="hf-d4", basis="aug-cc-pvdz", bsse="cp")
     methods_2b = [high, medium, low]
-    methods_3b = [medium, low]
+    methods_3b = [high, medium]
 
     # 2. Generate once per order, then inspect the cost before submitting anything.
     crystal = next(cle.from_cif(str(cif)))
@@ -35,7 +42,8 @@ def main() -> cle.Results | None:
     ):
         groups = cle.split_by_contact(clusters, cutoffs)
         for spec, group in zip(methods, groups, strict=True):
-            print(f"{order}B: {len(group)} unique multimers using {spec.program} {spec.method}/{spec.basis}")
+            model = f"{spec.method}/{spec.basis}" if spec.basis else spec.method
+            print(f"{order}B: {len(group)} unique multimers using {spec.program} {model}")
     if preview:
         return
 
@@ -57,4 +65,4 @@ def main() -> cle.Results | None:
 
 
 if __name__ == "__main__":
-    results = main()  # python -i scripts/run_hybrid.py: inspect results.table
+    results = main()  # python -i scripts/run_multi_cutoff.py: inspect results.table
