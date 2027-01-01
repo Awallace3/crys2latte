@@ -160,7 +160,7 @@ results.table                  # per-multimer rows; results.to_dataframe() needs
 
 ### 4. Switch methods by distance
 
-Spend expensive calculations on the closest multimers only. `generate` requires **every** monomer pair to be within `R`. For each generated multimer, the **shortest** intermonomer atom–atom distance `d` selects one method for the entire nonadditive calculation. **Switch to the next method when `d >= cutoff`**, including exact equality.
+Choose a method for each distance range, with independent cutoffs for dimers and trimers. `generate` requires **every** monomer pair to be within `R`. For each generated multimer, the **shortest** intermonomer atom–atom distance `d` selects one method for the entire nonadditive calculation. **Switch to the next method when `d >= cutoff`**, including exact equality.
 
 Run `python -i scripts/run_multi_cutoff.py` from a checkout with `pip install -e '.[local]'` and Psi4 with `dftd4` installed. The [example](scripts/run_multi_cutoff.py) reads the included ammonia CIF and prints the 2B and 3B contributions and their sum. Set `preview = True` in `main()` to inspect the groups without Psi4 or the local extra. The CBS calculations can be expensive even with these short, illustrative radii.
 
@@ -192,7 +192,7 @@ print(results.by_order)
 ```
 
 - **Choosing cutoffs.** The switch is only as good as the methods and cutoffs you pick, so take them from benchmarks on similar crystals. `cle.split_by_contact(dimers, cutoffs)` returns the groups, to count the calculations before running any.
-- **Uniform CBS comparison.** In the example, set both cutoff lists to `[]` and both method lists to `[high]`. For timing, use a fresh workdir for each run so neither reuses checkpoints. The same 52 counterpoise tasks now all use CBS instead of 27 CBS, 13 ωB97M-V and 12 HF-D4.
+- **Uniform CBS comparison.** To check how switching changes the 2B and 3B energies, keep the same radii, set both cutoff lists to `[]` and both method lists to `[high]`, and use a separate workdir. All 52 counterpoise tasks now use CBS instead of 27 CBS, 13 ωB97M-V and 12 HF-D4.
 - **Backends.** One per method, each with its own workdir or dataset name. They can differ, e.g. QM on a QCFractal server and ML on this machine.
 - **Optional ML tail.** With `mace-torch` and MACE-OFF23 weights available, replace `low` in the script with `cle.ComputeSpec(program="mace", method="small", basis="", bsse="nocp", use_defaults=False)` and use a new workdir. Choose a QCEngine program that returns total energies for each fragment subset. Use `nocp` to avoid ghost atoms. A short-range model may miss long-range interactions.
 - **Changing cutoffs.** Resubmit with the new cutoffs before collecting. `LocalBackend` skips finished tasks. If you already have `Results` covering all dimers for each method, use `cle.combine_by_contact(dimers, [high_results, medium_results, low_results], cutoffs)` instead. Missing rows stay pending, even if another method computed that dimer.
